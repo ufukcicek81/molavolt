@@ -67,10 +67,16 @@ public class TripService extends Service {
         String trip = intent != null ? intent.getStringExtra(EXTRA_TRIP) : null;
         channels();
         Notification ongoing = ongoing("Yolculuğun takip ediliyor; molalarda sana haber vereceğiz.");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(ID_ONGOING, ongoing, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-        } else {
-            startForeground(ID_ONGOING, ongoing);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(ID_ONGOING, ongoing, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(ID_ONGOING, ongoing);
+            }
+        } catch (RuntimeException e) {
+            // Android 14+ refuses a location service without the location permission: stop instead of crashing
+            stopSelf();
+            return START_NOT_STICKY;
         }
         if (trip == null || !load(trip) || !hasLocation()) {
             stopTrip();
