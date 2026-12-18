@@ -5177,6 +5177,41 @@ window.addEventListener('load',()=>{
       stops.push({...stop,backup,communityNote:stc&&stc.status==='busy'?stc.label:'',arrivalSoc:arrivalEnergy/battery*100,chargeToSoc:chargeTo/battery*100,chargeKwh,chargeMin:Math.ceil((tr.min+tr.max)/2),chargeMinLow:tr.min,chargeMinHigh:tr.max,chargeTimeText:tr.text,cost:chargeKwh*price,effectiveKw:kw,emergencyFirst:i===0&&lowMode});
       energy=chargeTo; progress=nextProgress; lowMode=false;
     }
+    /* MV_LAST_STOP_1218: the planner could end with a short top-up close to the destination (e.g. 11.7 kWh in Esenler,
+       10 km before Sefaköy) only to keep the 15% arrival reserve. Such a last stop is removed by charging more at the
+       stop before it; when that stop would need more than 100%, the last stop is moved to the middle of the remaining
+       road instead, so both stops charge a sensible amount (and the first one need not go to 100%). */
+    if(!force80&&stops.length>=2&&energy+0.000001>=(Math.max(0,(1-progress)*distance)+Math.max(0,num(stops[stops.length-1].routeDeviation,0)))*consumption/100+finalReserve){
+      const L=stops[stops.length-1],P=stops[stops.length-2];
+      const lp=num(L.routeProgress,0),pp=num(P.routeProgress,0),pDev=Math.max(0,num(P.routeDeviation,0));
+      if(L.chargeKwh<=battery*0.25||(1-lp)*distance<=40){
+        const pArr=P.arrivalSoc/100*battery;
+        const fill=(s,arr,to)=>{const kwh=Math.max(0,to-arr);const kw=stKw(s)||chargeKw||90;const tr=chargeTimeRange(kwh,kw);Object.assign(s,{arrivalSoc:arr/battery*100,chargeToSoc:to/battery*100,chargeKwh:kwh,chargeMin:Math.ceil((tr.min+tr.max)/2),chargeMinLow:tr.min,chargeMinHigh:tr.max,chargeTimeText:tr.text,cost:kwh*price,effectiveKw:kw})};
+        const needToDest=((1-pp)*distance+pDev)*consumption/100+finalReserve;
+        if(needToDest<=battery){
+          fill(P,pArr,Math.min(battery,Math.max(needToDest,P.chargeToSoc/100*battery)));
+          stops.pop();energy=P.chargeToSoc/100*battery;progress=pp;
+        }else{
+          const mid=(pp+1)/2,reserve=Math.max(3,battery*0.15);
+          const legKm=c=>(num(c.routeProgress,0)-pp)*distance+pDev+Math.max(0,num(c.routeDeviation,0));
+          const needAfter=c=>((1-num(c.routeProgress,0))*distance+Math.max(0,num(c.routeDeviation,0)))*consumption/100+finalReserve;
+          const c=list.filter(s=>!usedIds.has(s.id)&&num(s.routeProgress,0)>pp+0.02&&num(s.routeProgress,0)<lp&&num(s.routeDeviation,0)<=3&&(stKw(s)||0)>=50&&cs(s)?.status!=='busy'
+              &&battery-legKm(s)*consumption/100>=reserve&&needAfter(s)<=battery*0.8)
+            .sort((a,b)=>Math.abs(num(a.routeProgress,0)-mid)-Math.abs(num(b.routeProgress,0)-mid)-Math.min(0.03,(stKw(a)||0)/6000)+Math.min(0.03,(stKw(b)||0)/6000))[0];
+          if(c){
+            const pTo=Math.min(battery,Math.max(pArr+0.5,legKm(c)*consumption/100+reserve,battery*0.35));
+            const cArr=pTo-legKm(c)*consumption/100,cTo=Math.min(battery,Math.max(needAfter(c),battery*0.35,cArr+0.5));
+            fill(P,pArr,pTo);
+            const sp=num(c.routeProgress,0);
+            const b=list.filter(s=>s.id!==c.id&&!usedIds.has(s.id)&&s.routeProgress>pp+0.004&&s.routeProgress<sp-0.001&&(sp-s.routeProgress)*distance<=70&&num(s.routeDeviation,0)<=5&&(stKw(s)||0)>=40&&cs(s)?.status!=='busy')
+              .sort((x,y)=>(y.routeProgress*distance+Math.min(18,(stKw(y)||0)/8))-(x.routeProgress*distance+Math.min(18,(stKw(x)||0)/8)))[0];
+            const stc=cs(c),ns={...c,backup:b?{name:b.name,address:b.address||'',lat:Number(b.lat),lon:Number(b.lon),kw:stKw(b)||0,kmBefore:Math.max(0,(sp-b.routeProgress)*distance),deviation:num(b.routeDeviation,0)}:null,communityNote:stc&&stc.status==='busy'?stc.label:'',emergencyFirst:false};
+            fill(ns,cArr,cTo);
+            usedIds.delete(L.id);usedIds.add(c.id);stops[stops.length-1]=ns;energy=cTo;progress=sp;
+          }
+        }
+      }
+    }
     const finalDetour=stops.length?Math.max(0,num(stops[stops.length-1].routeDeviation,0)):0;
     const finalNeed=(Math.max(0,(1-progress)*distance)+finalDetour)*consumption/100+finalReserve;
     const complete=energy+0.000001>=finalNeed;
